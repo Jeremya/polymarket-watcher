@@ -1,0 +1,28 @@
+{
+  "name": "polymarket-copy-trader",
+  "version": "1.0.0",
+  "description": "Monitor Polymarket user activity and copy trade automatically",
+  "main": "dist/index.js",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "watch": "tsx watch src/index.ts",
+    "find-wallet": "tsx scripts/find-wallet.ts",
+    "test-api": "tsx scripts/test-api.ts"
+  },
+  "keywords": ["polymarket", "trading", "copy-trading"],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@polymarket/clob-client": "^4.22.8",
+    "dotenv": "^16.4.5",
+    "ethers": "^6.13.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "tsx": "^4.15.0",
+    "typescript": "^5.4.5"
+  }
+}
