@@ -1,24 +1,77 @@
 import { ClobClient } from '@polymarket/clob-client';
-import { ethers } from 'ethers';
+import { Wallet } from '@ethersproject/wallet';
 import { Config, Trade, OrderRequest } from './types.js';
 
 export class PolymarketClient {
-  private client: ClobClient;
-  private wallet: ethers.Wallet;
-  private config: Config;
+  private client: ClobClient | null = null;
+  private wallet: Wallet;
+  private isInitialized: Promise<void>;
 
   constructor(config: Config) {
-    this.config = config;
-
     // Initialize wallet
-    this.wallet = new ethers.Wallet(config.privateKey);
+    this.wallet = new Wallet(config.privateKey);
 
-    // Initialize CLOB client
-    this.client = new ClobClient(
-      config.apiUrl,
-      config.chainId,
-      this.wallet.privateKey
-    );
+    // Initialize CLOB client asynchronously
+    this.isInitialized = this.initializeClient(config);
+  }
+
+  private async initializeClient(config: Config) {
+    try {
+      // Create a temporary client to derive API credentials
+      const tempClient = new ClobClient(
+        config.apiUrl,
+        config.chainId,
+        this.wallet
+      );
+
+      // Get or create API credentials
+      const creds = await tempClient.createOrDeriveApiKey();
+
+      // Verify the credentials were created successfully
+      if (!creds) {
+        throw new Error('Could not create api key');
+      }
+
+      // Create the actual client with credentials
+      this.client = new ClobClient(
+        config.apiUrl,
+        config.chainId,
+        this.wallet,
+        creds
+      );
+
+      console.log('✅ CLOB client initialized successfully');
+      console.log(`   Ready to execute copy trades\n`);
+    } catch (error: any) {
+      // Set client to null to indicate failure
+      this.client = null;
+
+      console.error('\n⚠️  WARNING: Could not initialize CLOB client');
+      console.error(`   Error: ${error.message || 'Unknown error'}\n`);
+
+      // Check if it's an API key creation error
+      if (error.message?.includes('Could not create api key') || error.data?.error?.includes('Could not create api key')) {
+        console.log('   ❌ Your wallet is not registered with Polymarket yet.\n');
+        console.log('   To enable copy trading:');
+        console.log('   1. Visit https://polymarket.com');
+        console.log(`   2. Connect wallet: ${this.wallet.address}`);
+        console.log('   3. Deposit some USDC (minimum $10 recommended)');
+        console.log('   4. Make at least one small trade to activate your account');
+        console.log('   5. Restart this bot\n');
+      }
+
+      console.log('   📊 MONITORING MODE: Will track trades but cannot execute them.\n');
+    }
+  }
+
+  /**
+   * Ensure client is initialized before use
+   */
+  private async ensureInitialized(): Promise<void> {
+    await this.isInitialized;
+    if (!this.client) {
+      throw new Error('CLOB client is not initialized. Trading is not available.');
+    }
   }
 
   /**
@@ -50,7 +103,7 @@ export class PolymarketClient {
           throw new Error(`API returned ${response.status}: ${response.statusText}`);
         }
 
-        const trades = await response.json();
+        const trades = await response.json() as any[];
 
         return (trades || [])
           .map((trade: any) => ({
@@ -92,7 +145,8 @@ export class PolymarketClient {
    */
   async getMarket(conditionId: string) {
     try {
-      return await this.client.getMarket(conditionId);
+      await this.ensureInitialized();
+      return await this.client!.getMarket(conditionId);
     } catch (error) {
       console.error(`Error fetching market ${conditionId}:`, error);
       return null;
@@ -104,28 +158,44 @@ export class PolymarketClient {
    */
   async executeCopyTrade(order: OrderRequest): Promise<boolean> {
     try {
+      await this.ensureInitialized();
+
       console.log(`\n🔄 Executing copy trade:`);
       console.log(`   Market: ${order.market}`);
+      console.log(`   Token ID: ${order.tokenID}`);
       console.log(`   Side: ${order.side}`);
       console.log(`   Size: ${order.size}`);
       console.log(`   Price: ${order.price}`);
 
-      // Create the order
-      const orderArgs = {
+      // Create the order - note: clob-client expects specific format
+      const orderArgs: any = {
         tokenID: order.tokenID,
         price: order.price,
         size: order.size,
         side: order.side,
-        feeRateBps: 0, // Fee rate basis points
+        feeRateBps: 0,
       };
 
-      const signedOrder = await this.client.createOrder(orderArgs);
-      const orderResponse = await this.client.postOrder(signedOrder);
+      console.log(`\n   Creating signed order...`);
+      const signedOrder = await this.client!.createOrder(orderArgs);
+
+      console.log(`   Posting order to CLOB...`);
+      const orderResponse = await this.client!.postOrder(signedOrder);
 
       console.log(`✅ Order placed successfully! Order ID: ${orderResponse.orderID}`);
       return true;
     } catch (error: any) {
-      console.error(`❌ Error executing trade:`, error.message || error);
+      console.error(`\n❌ Error executing trade:`, error.message || error);
+
+      // Log more details about the error
+      if (error.response) {
+        console.error(`   Response status: ${error.response.status}`);
+        console.error(`   Response data:`, error.response.data);
+      }
+      if (error.code) {
+        console.error(`   Error code: ${error.code}`);
+      }
+
       return false;
     }
   }
@@ -135,9 +205,10 @@ export class PolymarketClient {
    */
   async getBalance(): Promise<string> {
     try {
+      await this.ensureInitialized();
       // Try to get balance if the method exists
-      if (typeof this.client.getBalance === 'function') {
-        const balance = await this.client.getBalance();
+      if (this.client && typeof (this.client as any).getBalance === 'function') {
+        const balance = await (this.client as any).getBalance();
         return balance;
       }
       return 'N/A';
